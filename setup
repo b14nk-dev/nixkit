@@ -57,8 +57,7 @@ repo_ref() {
     remote=$(git -C "$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)" remote get-url origin 2>/dev/null || true)
   fi
   if [[ -z $remote ]]; then
-    printf '%s\n' 'Cannot determine the setup repository URL. Configure origin or set SETUPS_REPO_URL=github:owner/repo.' >&2
-    return 2
+    remote=github:b14nk-dev/project-flakes
   fi
 
   if [[ $remote =~ ^git@github\.com:([^/]+)/([^/]+)$ ]] ||

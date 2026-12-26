@@ -51,8 +51,9 @@ To publish the local block branches, use:
 git push origin 'refs/heads/setup/*:refs/heads/setup/*'
 ```
 
-If this repo's GitHub URL cannot be inferred from its `origin`, set
-`SETUPS_REPO_URL=github:owner/repo` when running `setup add`.
+The manager defaults to `github:b14nk-dev/project-flakes`. For a fork or a
+different block source, set `SETUPS_REPO_URL=github:owner/repo` when running
+`setup add`.
 
 ## Manage the project environment
 
