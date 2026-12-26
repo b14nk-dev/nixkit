@@ -1,101 +1,80 @@
-# Project development setup manager
+# Nixkit
 
-Each tool block lives on its own branch (`setup/rust`, `setup/python`, and so
-on). This repository provides the `setup` command. A project gets its own
-manifest and generated Nix flake, so its dev tools are selected and locked in
-the project rather than installed in the NixOS system profile.
-
-Project setup files are grouped under one hidden directory:
+Nixkit builds project-specific development shells from small Nix blocks. Each
+block lives on a `setup/<name>` branch in this repository. Projects keep their
+manifest and locked flake inputs under one hidden `.nixkit/` directory.
 
 ```text
-.dev-setup/
+.nixkit/
 ├── manifest
 ├── flake.nix
 └── flake.lock
 .envrc
 ```
 
-The root `.envrc` remains so direnv can discover and load the project shell.
-Existing projects using `dev-setup` and `.devshell/` are moved to this layout
-the next time you run `setup add <block>` or `setup remove <block>`.
+The root `.envrc` is required for direnv to load the project shell.
 
 ## Add tools to a project
 
-From the project directory, run:
+From the project directory:
 
 ```bash
-~/setups/setup add rust
-~/setups/setup add python
+~/nixkit/nixkit add rust
+~/nixkit/nixkit add python
 ```
 
-`setup add` records names in `.dev-setup/manifest`, generates
-`.dev-setup/flake.nix` and `.dev-setup/flake.lock`, and builds the environment.
-It also writes an `.envrc` that loads that project flake. Run `direnv allow` if
-direnv is not installed or did not approve the file automatically.
+`nixkit add <block>` records the block in `.nixkit/manifest`, generates
+`.nixkit/flake.nix` and `.nixkit/flake.lock`, and builds the shell. It also
+updates `.envrc`. Bare `nixkit add` rebuilds from the existing manifest and
+lockfile, like installing dependencies from a project manifest.
 
-The block name maps to a branch named `setup/<name>` in this repository. For
-example, `setup add rust` adds the `setup/rust` branch as a non-flake input.
-The project flake combines the selected block package lists into one dev shell.
+Each block name maps to a branch named `setup/<name>`. For example, Rust uses
+the `setup/rust` branch. Push new block branches to GitHub before projects
+reference them.
 
-## Share the project
+## Share a project
 
 Commit these project files:
 
-- `.dev-setup/manifest` — selected block names and setup repository reference.
-- `.dev-setup/flake.nix` — generated dev shell definition.
-- `.dev-setup/flake.lock` — pinned nixpkgs and block branch revisions.
-- `.envrc` — direnv entry for the project shell.
+- `.nixkit/manifest`
+- `.nixkit/flake.nix`
+- `.nixkit/flake.lock`
+- `.envrc`
 
-Push the setup block branches to GitHub. Another developer clones the project
-and runs:
+Another developer clones the project, runs `direnv allow`, and gets the same
+block revisions and nixpkgs input from the lockfile. They can also enter the
+shell directly with `nix develop path:./.nixkit`. They do not need the Nixkit
+checkout to use the committed project environment.
 
-```bash
-direnv allow
-```
-
-Nix uses the committed lock file to recreate the same block revisions and
-nixpkgs inputs. `direnv` then activates the project shell when they enter the
-directory. They can also run `nix develop path:./.dev-setup` directly. The other
-developer does not need this setup manager checkout to use the committed
-project environment; it is only needed to edit the project's block list.
-
-To publish the local block branches, use:
+To publish the block branches:
 
 ```bash
 git push origin 'refs/heads/setup/*:refs/heads/setup/*'
 ```
 
-The manager defaults to `github:b14nk-dev/project-flakes`. For a fork or a
-different block source, set `SETUPS_REPO_URL=github:owner/repo` when running
-`setup add`.
+The manager defaults to `github:b14nk-dev/nixkit`. Set
+`SETUPS_REPO_URL=github:owner/repo` when adding blocks from a fork.
 
 ## Manage the project environment
 
 ```bash
-~/setups/setup add rust python
-~/setups/setup remove python
-~/setups/setup add
-~/setups/setup remove
-~/setups/setup list
+~/nixkit/nixkit add rust python
+~/nixkit/nixkit remove python
+~/nixkit/nixkit add
+~/nixkit/nixkit remove
+~/nixkit/nixkit list
 ```
 
-With block names, `add` and `remove` update the project manifest and lock.
-Bare `setup add` regenerates the flake from `.dev-setup/manifest` and rebuilds the
-environment. Existing locked revisions stay pinned unless an input changes or
-the lock is explicitly updated. Bare `setup remove` removes this project's
-default nix-direnv shell profile roots and runs `nix store gc`.
+`nixkit remove <block>` removes a block from the project manifest and rebuilds
+the shell. Bare `nixkit remove` removes this project's default nix-direnv shell
+profile roots and runs `nix store gc`. Garbage collection is store-wide and
+deletes only paths no active profile or GC root references. It leaves the
+manifest and lockfile intact; entering the project again recreates its shell
+root.
+
 Project libraries can still use their normal package managers, such as
-`npm install`, `uv add`, or `cargo add`.
-
-After bare `setup remove`, re-entering the project recreates the dev-shell
-root. Cleaning does not remove the project's manifest or lockfile. Garbage
-collection is store-wide and deletes only paths that no active Nix profile or
-GC root references.
-
-Nix stores downloaded tools in its shared store, so different projects can
-reuse identical packages. Removing tools from a project makes their old store
-paths eligible for garbage collection when no other profile or environment
-references them; it does not delete shared packages that another project uses.
+`npm install`, `uv add`, or `cargo add`. Nix dev tools remain in the shared
+Nix store and can be reused by other projects.
 
 ## Create a block branch
 
@@ -108,6 +87,8 @@ Create a branch named `setup/<name>` containing a `block.nix` file:
 ]
 ```
 
-Push that branch. The project command accepts lowercase block names containing
-letters and digits, so a new block can be used with `setup add <name>` without
-editing the manager script.
+Push that branch, then use `nixkit add <name>`. New block names use lowercase
+letters and digits; no Nixkit script changes are needed.
+
+Existing projects using `dev-setup`, `.devshell/`, or `.dev-setup/` migrate to
+`.nixkit/` the next time a named `nixkit add` or `nixkit remove` command runs.
