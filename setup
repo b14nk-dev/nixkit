@@ -38,9 +38,10 @@ read_blocks() {
 }
 
 write_manifest() {
-  local tmp block
+  local tmp block remote=$1
   tmp=$(mktemp "$manifest.XXXXXX")
   printf '# Project development blocks. Manage with setup add/remove.\n' > "$tmp"
+  printf '# source: %s\n' "$remote" >> "$tmp"
   for block in "${selected[@]}"; do
     printf '%s\n' "$block" >> "$tmp"
   done
@@ -48,7 +49,10 @@ write_manifest() {
 }
 
 repo_ref() {
-  local remote=${SETUPS_REPO_URL:-}
+  local remote=${SETUPS_REPO_URL:-} owner repo
+  if [[ -z $remote && -f $manifest ]]; then
+    remote=$(sed -n 's/^# source: //p' "$manifest" | tail -n 1)
+  fi
   if [[ -z $remote ]]; then
     remote=$(git -C "$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)" remote get-url origin 2>/dev/null || true)
   fi
@@ -57,12 +61,13 @@ repo_ref() {
     return 2
   fi
 
-  if [[ $remote =~ ^git@github\.com:([^/]+)/([^/]+)(\.git)?$ ]]; then
-    printf 'github:%s/%s' "${BASH_REMATCH[1]}" "${BASH_REMATCH[2]}"
-  elif [[ $remote =~ ^ssh://git@github\.com/([^/]+)/([^/]+)(\.git)?$ ]]; then
-    printf 'github:%s/%s' "${BASH_REMATCH[1]}" "${BASH_REMATCH[2]}"
-  elif [[ $remote =~ ^https://github\.com/([^/]+)/([^/]+)(\.git)?$ ]]; then
-    printf 'github:%s/%s' "${BASH_REMATCH[1]}" "${BASH_REMATCH[2]}"
+  if [[ $remote =~ ^git@github\.com:([^/]+)/([^/]+)$ ]] ||
+     [[ $remote =~ ^ssh://git@github\.com/([^/]+)/([^/]+)$ ]] ||
+     [[ $remote =~ ^https://github\.com/([^/]+)/([^/]+)$ ]]; then
+    owner=${BASH_REMATCH[1]}
+    repo=${BASH_REMATCH[2]}
+    repo=${repo%.git}
+    printf 'github:%s/%s' "$owner" "$repo"
   elif [[ $remote == github:* ]]; then
     printf '%s' "$remote"
   else
@@ -72,8 +77,7 @@ repo_ref() {
 }
 
 write_flake() {
-  local remote block
-  remote=$(repo_ref)
+  local remote=$1 block envrc_tmp="$project/.envrc.tmp"
   mkdir -p "$flake_dir"
   {
     cat <<'EOF'
@@ -113,19 +117,38 @@ EOF
 EOF
   } > "$flake_dir/flake.nix"
 
-  cat > "$project/.envrc" <<'EOF'
-watch_file "dev-setup"
-watch_file ".devshell/flake.nix"
-watch_file ".devshell/flake.lock"
-use flake ./.devshell
-EOF
+  if [[ -f $project/.envrc ]]; then
+    awk '
+      /^# setup manager begin$/ { managed=1; next }
+      /^# setup manager end$/ { managed=0; next }
+      /^watch_file "dev-setup"$/ { next }
+      /^watch_file "\.devshell\/flake\.nix"$/ { next }
+      /^watch_file "\.devshell\/flake\.lock"$/ { next }
+      /^use flake "path:\$PWD\/\.devshell"$/ { next }
+      !managed { print }
+    ' "$project/.envrc" > "$envrc_tmp"
+  else
+    : > "$envrc_tmp"
+  fi
+  {
+    [[ ! -s $envrc_tmp ]] || [[ $(tail -c 1 "$envrc_tmp" | wc -l) -gt 0 ]] || printf '\n'
+    printf '# setup manager begin\n'
+    printf 'watch_file "dev-setup"\n'
+    printf 'watch_file ".devshell/flake.nix"\n'
+    printf 'watch_file ".devshell/flake.lock"\n'
+    printf 'use flake "path:$PWD/.devshell"\n'
+    printf '# setup manager end\n'
+  } >> "$envrc_tmp"
+  mv -- "$envrc_tmp" "$project/.envrc"
 }
 
 refresh() {
-  write_manifest
-  write_flake
-  nix flake lock "$flake_dir"
-  nix develop "$flake_dir" --command true
+  local remote
+  remote=$(repo_ref)
+  write_manifest "$remote"
+  write_flake "$remote"
+  nix flake lock "path:$flake_dir"
+  nix develop "path:$flake_dir" --command true
   if command -v direnv >/dev/null 2>&1; then
     direnv allow "$project"
   fi
@@ -146,11 +169,11 @@ case "$command" in
       printf 'No dev-setup manifest found. Add a block with: setup add <block>\n' >&2
       exit 2
     fi
-    if [[ ! -f $flake_dir/flake.nix ]]; then
-      printf 'Project flake is missing: %s/flake.nix\n' "$flake_dir" >&2
-      exit 2
-    fi
-    nix develop "$flake_dir" --command true
+    remote=$(repo_ref)
+    write_manifest "$remote"
+    write_flake "$remote"
+    nix flake lock "path:$flake_dir"
+    nix develop "path:$flake_dir" --command true
     if command -v direnv >/dev/null 2>&1; then
       direnv allow "$project"
     fi

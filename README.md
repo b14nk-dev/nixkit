@@ -27,7 +27,7 @@ The project flake combines the selected block package lists into one dev shell.
 
 Commit these project files:
 
-- `dev-setup` — selected block names, like a package manifest.
+- `dev-setup` — selected block names and the setup repository reference.
 - `.devshell/flake.nix` — generated dev shell definition.
 - `.devshell/flake.lock` — pinned nixpkgs and block branch revisions.
 - `.envrc` — direnv entry for the project shell.
@@ -41,7 +41,7 @@ direnv allow
 
 Nix uses the committed lock file to recreate the same block revisions and
 nixpkgs inputs. `direnv` then activates the project shell when they enter the
-directory. They can also run `nix develop ./.devshell` directly. The other
+directory. They can also run `nix develop path:./.devshell` directly. The other
 developer does not need this setup manager checkout to use the committed
 project environment; it is only needed to edit the project's block list.
 
@@ -63,8 +63,10 @@ If this repo's GitHub URL cannot be inferred from its `origin`, set
 ~/setups/setup list
 ```
 
-`add` and `remove` update the project manifest and lock. `install` rebuilds the
-environment from the existing lock without selecting newer branch revisions.
+`add` and `remove` update the project manifest and lock. `install` regenerates
+the flake from `dev-setup` and rebuilds the environment. Existing locked
+revisions stay pinned unless an input changes or the lock is explicitly
+updated.
 Project libraries can still use their normal package managers, such as
 `npm install`, `uv add`, or `cargo add`.
 
