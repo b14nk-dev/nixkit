@@ -172,13 +172,15 @@ EOF
   else
     : > "$envrc_tmp"
   fi
+  if [[ -s $envrc_tmp ]] && [[ $(tail -c 1 "$envrc_tmp" | wc -l) -eq 0 ]]; then
+    printf '\n' >> "$envrc_tmp"
+  fi
   {
-    [[ ! -s $envrc_tmp ]] || [[ $(tail -c 1 "$envrc_tmp" | wc -l) -gt 0 ]] || printf '\n'
     printf '# nixkit begin\n'
     printf 'watch_file ".nixkit/manifest"\n'
     printf 'watch_file ".nixkit/flake.nix"\n'
     printf 'watch_file ".nixkit/flake.lock"\n'
-    printf 'use flake "path:$PWD/.nixkit"\n'
+    printf "use flake \"path:\$PWD/.nixkit\"\n"
     printf '# nixkit end\n'
   } >> "$envrc_tmp"
   mv -- "$envrc_tmp" "$project/.envrc"
