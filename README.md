@@ -19,8 +19,8 @@ The root `.envrc` is required for direnv to load the project shell.
 From the project directory:
 
 ```bash
-~/nixkit/nixkit add rust
-~/nixkit/nixkit add python
+nixkit add rust
+nixkit add python
 ```
 
 `nixkit add <block>` records the block in `.nixkit/manifest`, generates
@@ -58,11 +58,11 @@ The manager defaults to `github:b14nk-dev/nixkit`. Set
 ## Manage the project environment
 
 ```bash
-~/nixkit/nixkit add rust python
-~/nixkit/nixkit remove python
-~/nixkit/nixkit add
-~/nixkit/nixkit remove
-~/nixkit/nixkit list
+nixkit add rust python
+nixkit remove python
+nixkit add
+nixkit remove
+nixkit list
 ```
 
 `nixkit remove <block>` removes a block from the project manifest and rebuilds
