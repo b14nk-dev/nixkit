@@ -92,3 +92,42 @@ letters and digits; no Nixkit script changes are needed.
 
 Existing projects using `dev-setup`, `.devshell/`, or `.dev-setup/` migrate to
 `.nixkit/` the next time a named `nixkit add` or `nixkit remove` command runs.
+
+## Project-specific Neovim support
+
+The Neovim package in the NixOS configuration keeps only Nix, shell, and Lua
+language tools enabled globally. When Neovim starts inside an activated Nixkit
+project shell, it also loads the Lua configuration shipped by each selected
+block. The same block therefore adds its language server, formatter, and
+linter setup alongside its packages. For example, `nixkit add rust` adds
+Rust's rust-analyzer and rustfmt configuration; removing Rust removes those
+project-specific settings from the next shell activation.
+
+A block branch can provide an optional `nvim.lua` beside `block.nix`:
+
+```lua
+__nixkit_enable_lsp("example_ls", {
+  cmd = { "example-language-server", "--stdio" },
+  filetypes = { "example" },
+  root_markers = { "example.toml", ".git" },
+})
+
+__nixkit_register_formatter("example", function(_, buf)
+  local filename = buf ~= "" and buf or "stdin.example"
+  return __nixkit_format_command("example-format", { "--stdin-filepath", filename })
+end)
+
+__nixkit_register_linter("example", "example-linter", "example-linter")
+```
+
+The block's `block.nix` must include the matching executables. Project editor
+configuration is generated into the dev shell closure and exposed through
+`NIXKIT_NVIM_CONFIG`, so it is active when direnv loads that shell. If an
+existing project's selected block branch later gains or changes `nvim.lua`,
+update that block's locked input from the project directory, then run bare
+`nixkit add` to rebuild:
+
+```bash
+nix flake update block_rust --flake path:./.nixkit
+nixkit add
+```

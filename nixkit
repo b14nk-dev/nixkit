@@ -128,6 +128,15 @@ EOF
       mkDevShell = system:
         let
           pkgs = import nixpkgs { inherit system; };
+          nvimConfig = pkgs.writeText "nixkit-project-nvim.lua" (
+            builtins.concatStringsSep "\n" [
+EOF
+    for block in "${selected[@]}"; do
+      printf '              (let source = inputs.block_%s + "/nvim.lua"; in if builtins.pathExists source then builtins.readFile source else "")\n' "$block"
+    done
+    cat <<'EOF'
+            ]
+          );
         in
         pkgs.mkShell {
           packages = nixpkgs.lib.unique (builtins.concatLists [
@@ -137,6 +146,9 @@ EOF
     done
     cat <<'EOF'
           ]);
+          shellHook = ''
+            export NIXKIT_NVIM_CONFIG="${nvimConfig}"
+          '';
         };
     in {
       devShells = nixpkgs.lib.genAttrs systems (system: {
