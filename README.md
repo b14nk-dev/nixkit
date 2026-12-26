@@ -13,7 +13,7 @@ them automatically. If `.setups/` does not exist, only the root block is used.
 | --- | --- | --- |
 | `typescript` | TypeScript / JavaScript | `nodejs_latest`, `typescript`, `tsx`, `typescript-language-server`, `vscode-langservers-extracted`, `tailwindcss-language-server`, `prettier`, `eslint` |
 | `angular` | Angular | `nodejs_latest`, `typescript`, `angular-language-server`, `vscode-langservers-extracted`, `tailwindcss-language-server`, `prettier`, `eslint` |
-| `python` | Python | `python3.withPackages` (with `requests`), `pyright`, `ruff` |
+| `python` | Python | `python3.withPackages` (with `requests`), `uv`, `pyright`, `ruff` |
 | `rust` | Rust | `rustc`, `cargo`, `clippy`, `rustfmt`, `rust-analyzer` |
 | `docker` | Docker add-on block | `dockerfile-language-server`, `hadolint`, `docker-client`, `docker-compose`, `yaml-language-server`, `yamllint` |
 | `devops` | Shell / Docker / YAML / Markdown / TOML | `bash-language-server`, `shellcheck`, `shfmt`, `hadolint`, `dockerfile-language-server`, `yaml-language-server`, `yamllint`, `marksman`, `taplo` |
@@ -81,20 +81,60 @@ nix flake update
 direnv allow   # or: direnv reload
 ```
 
-## Python libraries
+## Python with uv
 
-No virtualenv is created. Add libraries to `python/block.nix` inside
-`python3.withPackages`:
+The `python` block includes `uv`, `pyright`, and `ruff`, and keeps a dev-shell
+`python3` with `requests` from `python3.withPackages`.
+
+### Single-file scripts without a `.venv`
+
+Use PEP 723 inline metadata in the script:
+
+```python
+# /// script
+# requires-python = ">=3.12"
+# dependencies = ["requests"]
+# ///
+
+import requests
+```
+
+Then run it:
+
+```bash
+uv run script.py
+```
+
+`uv` uses a cached ephemeral environment, so no `.venv` is created. Neovim's
+Pyright falls back to the dev-shell `python3`; add extra single-file libraries
+to `python3.withPackages` in the `python` block's `block.nix` if you want
+Pyright to resolve them in the editor.
+
+### Project with `.venv`
+
+```bash
+uv init my-project
+cd my-project
+uv add requests
+uv sync
+uv run main.py
+```
+
+This creates `.venv/` and `uv.lock`. Pyright automatically chooses:
+
+1. `$VIRTUAL_ENV/bin/python` if you activated a venv
+2. `<project>/.venv/bin/python` if it exists
+3. the dev-shell `python3` from `PATH`
+
+So `.venv` projects work in Neovim without `source .venv/bin/activate`.
+`.venv/` is git-ignored. To add libraries to the dev-shell Python instead:
 
 ```nix
 (pkgs.python3.withPackages (ps: with ps; [
   requests
-  # add other libraries here, e.g. pillow, numpy
+  # add other libraries here
 ]))
 ```
-
-The dev shell's `python` / `python3` has those libraries, and Pyright uses that
-same interpreter from `PATH`.
 
 ## Docker daemon on NixOS
 
