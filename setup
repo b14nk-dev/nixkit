@@ -4,28 +4,52 @@ set -euo pipefail
 usage() {
   cat <<'EOF'
 Usage (from a project directory):
+  setup add
   setup add <block> [block ...]
+  setup remove
   setup remove <block> [block ...]
-  setup install
   setup list
 
-The project stores its block manifest in dev-setup and its generated flake
-and lock file in .devshell/.
+The project stores its manifest, generated flake, and lock file in .dev-setup/.
 EOF
 }
 
 command=${1:-}
 project=$PWD
-manifest="$project/dev-setup"
-flake_dir="$project/.devshell"
+setup_dir="$project/.dev-setup"
+manifest="$setup_dir/manifest"
+flake_dir="$setup_dir"
+
+migrate_layout() {
+  mkdir -p "$setup_dir"
+  if [[ ! -f $manifest && -f $project/dev-setup ]]; then
+    mv -- "$project/dev-setup" "$manifest"
+  fi
+  if [[ -d $project/.devshell ]]; then
+    for file in flake.nix flake.lock; do
+      if [[ -f $project/.devshell/$file ]]; then
+        mv -f -- "$project/.devshell/$file" "$setup_dir/$file"
+      fi
+    done
+    rmdir "$project/.devshell" 2>/dev/null || true
+  fi
+}
+
+if [[ $command == add || ( $command == remove && $# -gt 1 ) ]]; then
+  migrate_layout
+fi
 
 valid_name() {
   [[ $1 =~ ^[a-z][a-z0-9]*$ ]]
 }
 
 read_blocks() {
+  local source=$manifest
   selected=()
-  if [[ -f $manifest ]]; then
+  if [[ ! -f $source && -f $project/dev-setup ]]; then
+    source="$project/dev-setup"
+  fi
+  if [[ -f $source ]]; then
     while IFS= read -r block || [[ -n $block ]]; do
       [[ -z $block || $block == \#* ]] && continue
       valid_name "$block" || {
@@ -33,7 +57,7 @@ read_blocks() {
         return 2
       }
       selected+=("$block")
-    done < "$manifest"
+    done < "$source"
   fi
 }
 
@@ -120,10 +144,10 @@ EOF
     awk '
       /^# setup manager begin$/ { managed=1; next }
       /^# setup manager end$/ { managed=0; next }
-      /^watch_file "dev-setup"$/ { next }
-      /^watch_file "\.devshell\/flake\.nix"$/ { next }
-      /^watch_file "\.devshell\/flake\.lock"$/ { next }
-      /^use flake "path:\$PWD\/\.devshell"$/ { next }
+      /^watch_file "(dev-setup|\.dev-setup\/manifest)"$/ { next }
+      /^watch_file "(\.devshell|\.dev-setup)\/flake\.nix"$/ { next }
+      /^watch_file "(\.devshell|\.dev-setup)\/flake\.lock"$/ { next }
+      /^use flake "path:\$PWD\/(\.devshell|\.dev-setup)"$/ { next }
       !managed { print }
     ' "$project/.envrc" > "$envrc_tmp"
   else
@@ -132,10 +156,10 @@ EOF
   {
     [[ ! -s $envrc_tmp ]] || [[ $(tail -c 1 "$envrc_tmp" | wc -l) -gt 0 ]] || printf '\n'
     printf '# setup manager begin\n'
-    printf 'watch_file "dev-setup"\n'
-    printf 'watch_file ".devshell/flake.nix"\n'
-    printf 'watch_file ".devshell/flake.lock"\n'
-    printf 'use flake "path:$PWD/.devshell"\n'
+    printf 'watch_file ".dev-setup/manifest"\n'
+    printf 'watch_file ".dev-setup/flake.nix"\n'
+    printf 'watch_file ".dev-setup/flake.lock"\n'
+    printf 'use flake "path:$PWD/.dev-setup"\n'
     printf '# setup manager end\n'
   } >> "$envrc_tmp"
   mv -- "$envrc_tmp" "$project/.envrc"
@@ -153,6 +177,35 @@ refresh() {
   fi
 }
 
+install_project() {
+  read_blocks
+  if [[ ! -f $manifest ]]; then
+    printf 'No .dev-setup/manifest found. Add a block with: setup add <block>\n' >&2
+    exit 2
+  fi
+  local remote
+  remote=$(repo_ref)
+  write_manifest "$remote"
+  write_flake "$remote"
+  nix flake lock "path:$flake_dir"
+  nix develop "path:$flake_dir" --command true
+  if command -v direnv >/dev/null 2>&1; then
+    direnv allow "$project"
+  fi
+}
+
+clean_project() {
+  local profile
+  # nix-direnv stores its dev-shell GC root here by default. Remove only
+  # those profile links, leaving other project cache data alone.
+  for profile in "$project"/.direnv/flake-profile*; do
+    if [[ -e $profile || -L $profile ]]; then
+      rm -f -- "$profile"
+    fi
+  done
+  nix store gc
+}
+
 case "$command" in
   list)
     read_blocks
@@ -162,28 +215,17 @@ case "$command" in
       printf 'No project blocks selected.\n'
     fi
     ;;
-  install)
-    read_blocks
-    if [[ ! -f $manifest ]]; then
-      printf 'No dev-setup manifest found. Add a block with: setup add <block>\n' >&2
-      exit 2
-    fi
-    remote=$(repo_ref)
-    write_manifest "$remote"
-    write_flake "$remote"
-    nix flake lock "path:$flake_dir"
-    nix develop "path:$flake_dir" --command true
-    if command -v direnv >/dev/null 2>&1; then
-      direnv allow "$project"
-    fi
-    ;;
   add|remove)
-    if (($# < 2)); then
-      usage >&2
-      exit 2
-    fi
     action=$command
     shift
+    if (($# == 0)); then
+      if [[ $action == add ]]; then
+        install_project
+      else
+        clean_project
+      fi
+      exit 0
+    fi
     read_blocks
     if [[ $action == add ]]; then
       for block in "$@"; do
