@@ -1,0 +1,201 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+usage() {
+  cat <<'EOF'
+Usage (from a project directory):
+  setup add <block> [block ...]
+  setup remove <block> [block ...]
+  setup install
+  setup list
+
+The project stores its block manifest in dev-setup and its generated flake
+and lock file in .devshell/.
+EOF
+}
+
+command=${1:-}
+project=$PWD
+manifest="$project/dev-setup"
+flake_dir="$project/.devshell"
+
+valid_name() {
+  [[ $1 =~ ^[a-z][a-z0-9]*$ ]]
+}
+
+read_blocks() {
+  selected=()
+  if [[ -f $manifest ]]; then
+    while IFS= read -r block || [[ -n $block ]]; do
+      [[ -z $block || $block == \#* ]] && continue
+      valid_name "$block" || {
+        printf 'Invalid block name in %s: %s\n' "$manifest" "$block" >&2
+        return 2
+      }
+      selected+=("$block")
+    done < "$manifest"
+  fi
+}
+
+write_manifest() {
+  local tmp block
+  tmp=$(mktemp "$manifest.XXXXXX")
+  printf '# Project development blocks. Manage with setup add/remove.\n' > "$tmp"
+  for block in "${selected[@]}"; do
+    printf '%s\n' "$block" >> "$tmp"
+  done
+  mv -- "$tmp" "$manifest"
+}
+
+repo_ref() {
+  local remote=${SETUPS_REPO_URL:-}
+  if [[ -z $remote ]]; then
+    remote=$(git -C "$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)" remote get-url origin 2>/dev/null || true)
+  fi
+  if [[ -z $remote ]]; then
+    printf '%s\n' 'Cannot determine the setup repository URL. Configure origin or set SETUPS_REPO_URL=github:owner/repo.' >&2
+    return 2
+  fi
+
+  if [[ $remote =~ ^git@github\.com:([^/]+)/([^/]+)(\.git)?$ ]]; then
+    printf 'github:%s/%s' "${BASH_REMATCH[1]}" "${BASH_REMATCH[2]}"
+  elif [[ $remote =~ ^ssh://git@github\.com/([^/]+)/([^/]+)(\.git)?$ ]]; then
+    printf 'github:%s/%s' "${BASH_REMATCH[1]}" "${BASH_REMATCH[2]}"
+  elif [[ $remote =~ ^https://github\.com/([^/]+)/([^/]+)(\.git)?$ ]]; then
+    printf 'github:%s/%s' "${BASH_REMATCH[1]}" "${BASH_REMATCH[2]}"
+  elif [[ $remote == github:* ]]; then
+    printf '%s' "$remote"
+  else
+    printf 'Unsupported origin URL: %s\nSet SETUPS_REPO_URL to a github:owner/repo reference.\n' "$remote" >&2
+    return 2
+  fi
+}
+
+write_flake() {
+  local remote block
+  remote=$(repo_ref)
+  mkdir -p "$flake_dir"
+  {
+    cat <<'EOF'
+{
+  description = "Project-local development environment";
+
+  inputs.nixpkgs.url = "github:NixOS/nixpkgs/nixos-unstable";
+EOF
+    for block in "${selected[@]}"; do
+      printf '  inputs.block_%s = { url = "%s?ref=setup%%2F%s"; flake = false; };\n' \
+        "$block" "$remote" "$block"
+    done
+    cat <<'EOF'
+
+  outputs = inputs @ { nixpkgs, ... }:
+    let
+      systems = [ "x86_64-linux" "aarch64-linux" ];
+      mkDevShell = system:
+        let
+          pkgs = import nixpkgs { inherit system; };
+        in
+        pkgs.mkShell {
+          packages = nixpkgs.lib.unique (builtins.concatLists [
+EOF
+    for block in "${selected[@]}"; do
+      printf '            (import (inputs.block_%s + "/block.nix") { inherit pkgs; })\n' "$block"
+    done
+    cat <<'EOF'
+          ]);
+        };
+    in {
+      devShells = nixpkgs.lib.genAttrs systems (system: {
+        default = mkDevShell system;
+      });
+    };
+}
+EOF
+  } > "$flake_dir/flake.nix"
+
+  cat > "$project/.envrc" <<'EOF'
+watch_file "dev-setup"
+watch_file ".devshell/flake.nix"
+watch_file ".devshell/flake.lock"
+use flake ./.devshell
+EOF
+}
+
+refresh() {
+  write_manifest
+  write_flake
+  nix flake lock "$flake_dir"
+  nix develop "$flake_dir" --command true
+  if command -v direnv >/dev/null 2>&1; then
+    direnv allow "$project"
+  fi
+}
+
+case "$command" in
+  list)
+    read_blocks
+    if ((${#selected[@]})); then
+      printf '%s\n' "${selected[@]}"
+    else
+      printf 'No project blocks selected.\n'
+    fi
+    ;;
+  install)
+    read_blocks
+    if [[ ! -f $manifest ]]; then
+      printf 'No dev-setup manifest found. Add a block with: setup add <block>\n' >&2
+      exit 2
+    fi
+    if [[ ! -f $flake_dir/flake.nix ]]; then
+      printf 'Project flake is missing: %s/flake.nix\n' "$flake_dir" >&2
+      exit 2
+    fi
+    nix develop "$flake_dir" --command true
+    if command -v direnv >/dev/null 2>&1; then
+      direnv allow "$project"
+    fi
+    ;;
+  add|remove)
+    if (($# < 2)); then
+      usage >&2
+      exit 2
+    fi
+    action=$command
+    shift
+    read_blocks
+    if [[ $action == add ]]; then
+      for block in "$@"; do
+        if ! valid_name "$block"; then
+          printf 'Invalid block name: %s\nUse lowercase letters and digits.\n' "$block" >&2
+          exit 2
+        fi
+        found=0
+        for existing in "${selected[@]}"; do
+          [[ $existing == "$block" ]] && found=1
+        done
+        ((found)) || selected+=("$block")
+      done
+    else
+      kept=()
+      for existing in "${selected[@]}"; do
+        remove=0
+        for block in "$@"; do
+          [[ $existing == "$block" ]] && remove=1
+        done
+        ((remove)) || kept+=("$existing")
+      done
+      selected=("${kept[@]}")
+    fi
+    sorted=$(printf '%s\n' "${selected[@]}" | sed '/^$/d' | sort -u)
+    selected=()
+    if [[ -n $sorted ]]; then
+      while IFS= read -r block; do selected+=("$block"); done <<< "$sorted"
+    fi
+    refresh
+    printf 'Project blocks: %s\n' "${selected[*]:-(none)}"
+    ;;
+  *)
+    usage >&2
+    exit 2
+    ;;
+esac

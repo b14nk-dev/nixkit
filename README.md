@@ -1,127 +1,81 @@
-# Setups
+# Project development setup manager
 
-One Nix flake with small package blocks for project-local tooling via
-[direnv](https://direnv.net/). No branches, no per-project `flake.nix`, and no
-`node_modules/.bin` or `.venv/bin` tooling.
+Each tool block lives on its own branch (`setup/rust`, `setup/python`, and so
+on). This repository provides the `setup` command. A project gets its own
+manifest and generated Nix flake, so its dev tools are selected and locked in
+the project rather than installed in the NixOS system profile.
 
-## How it works
+## Add tools to a project
 
-- `blocks/<name>.nix` — package list for one language/tool area.
-- `flake.nix` — exposes every combination of blocks as a dev shell.
-- A project only needs a one-line `.envrc`.
-
-The flake is used straight from `~/setups`, so there is one place to update
-tools for all projects.
-
-## Available blocks
-
-| Block | Tools |
-| --- | --- |
-| `typescript` | `nodejs_latest`, `typescript`, `tsx`, `typescript-language-server`, `vscode-langservers-extracted`, `tailwindcss-language-server`, `prettier`, `eslint` |
-| `angular` | `nodejs_latest`, `typescript`, `angular-language-server`, `vscode-langservers-extracted`, `tailwindcss-language-server`, `prettier`, `eslint` |
-| `python` | `python3.withPackages` (with `requests`), `uv`, `pyright`, `ruff` |
-| `rust` | `rustc`, `cargo`, `clippy`, `rustfmt`, `rust-analyzer` |
-| `devops` | `bash-language-server`, `shellcheck`, `shfmt`, `hadolint`, `dockerfile-language-server`, `yaml-language-server`, `yamllint`, `marksman`, `taplo` |
-| `docker` | `dockerfile-language-server`, `hadolint`, `docker-client`, `docker-compose`, `yaml-language-server`, `yamllint` |
-
-`bash-language-server`, `shellcheck`, and `shfmt` are also installed globally in
-Nixvim, so shell editing works without the `devops` block.
-
-## Start a project
+From the project directory, run:
 
 ```bash
-mkdir my-app
-cd my-app
-git init   # optional; gives language servers a project root
+~/setups/setup add rust
+~/setups/setup add python
+```
 
-echo 'use flake "path:$HOME/setups#python"' > .envrc
+`setup add` records names in `dev-setup`, generates `.devshell/flake.nix`,
+updates `.devshell/flake.lock`, and builds the environment. It also writes an
+`.envrc` that loads that project flake. Run `direnv allow` if direnv is not
+installed or did not approve the file automatically.
+
+The block name maps to a branch named `setup/<name>` in this repository. For
+example, `setup add rust` adds the `setup/rust` branch as a non-flake input.
+The project flake combines the selected block package lists into one dev shell.
+
+## Share the project
+
+Commit these project files:
+
+- `dev-setup` — selected block names, like a package manifest.
+- `.devshell/flake.nix` — generated dev shell definition.
+- `.devshell/flake.lock` — pinned nixpkgs and block branch revisions.
+- `.envrc` — direnv entry for the project shell.
+
+Push the setup block branches to GitHub. Another developer clones the project
+and runs:
+
+```bash
 direnv allow
-nvim
 ```
 
-Run commands from the shell as usual (`python script.py`, `node app.js`,
-`uv run script.py`, etc.). Tools come from the dev shell on `PATH`.
+Nix uses the committed lock file to recreate the same block revisions and
+nixpkgs inputs. `direnv` then activates the project shell when they enter the
+directory. They can also run `nix develop ./.devshell` directly. The other
+developer does not need this setup manager checkout to use the committed
+project environment; it is only needed to edit the project's block list.
 
-## Combine blocks
-
-Join block names with `-` in this order:
-
-`typescript`, `angular`, `python`, `rust`, `devops`, `docker`
-
-Examples:
-
-| Project | `.envrc` |
-| --- | --- |
-| TypeScript / JavaScript | `use flake "path:$HOME/setups#typescript"` |
-| TypeScript + Docker | `use flake "path:$HOME/setups#typescript-docker"` |
-| Angular | `use flake "path:$HOME/setups#angular"` |
-| Python | `use flake "path:$HOME/setups#python"` |
-| Python + Docker | `use flake "path:$HOME/setups#python-docker"` |
-| Rust | `use flake "path:$HOME/setups#rust"` |
-| Rust + Docker | `use flake "path:$HOME/setups#rust-docker"` |
-| Python + TypeScript | `use flake "path:$HOME/setups#typescript-python"` |
-| Everything DevOps | `use flake "path:$HOME/setups#devops"` |
-| All blocks | `use flake "path:$HOME/setups#typescript-angular-python-rust-devops-docker"` |
-
-After editing `.envrc`, run `direnv allow` (or `direnv reload` if only block
-contents changed). Remove a block by editing the `.envrc` name and running
-`direnv reload`.
-
-## Python with uv
-
-### Single-file script (no `.venv`)
-
-```python
-# /// script
-# requires-python = ">=3.12"
-# dependencies = ["requests"]
-# ///
-
-import requests
-print(requests.get("https://example.com").status_code)
-```
+To publish the local block branches, use:
 
 ```bash
-uv run script.py
+git push origin 'refs/heads/setup/*:refs/heads/setup/*'
 ```
 
-`uv` uses a cached ephemeral environment. Pyright falls back to the dev-shell
-`python3` (which includes `requests`); add other libraries to
-`blocks/python.nix` under `python3.withPackages` if you want Pyright to resolve
-them for single-file scripts.
+If this repo's GitHub URL cannot be inferred from its `origin`, set
+`SETUPS_REPO_URL=github:owner/repo` when running `setup add`.
 
-### Project with `.venv`
+## Manage the project environment
 
 ```bash
-uv init my-project
-cd my-project
-uv add requests
-uv sync
-uv run main.py
+~/setups/setup add rust python
+~/setups/setup remove python
+~/setups/setup install
+~/setups/setup list
 ```
 
-`.venv/` and `uv.lock` are created. Pyright automatically chooses:
+`add` and `remove` update the project manifest and lock. `install` rebuilds the
+environment from the existing lock without selecting newer branch revisions.
+Project libraries can still use their normal package managers, such as
+`npm install`, `uv add`, or `cargo add`.
 
-1. `$VIRTUAL_ENV/bin/python` if you activated a venv
-2. `<project>/.venv/bin/python` if present
-3. the dev-shell `python3` from `PATH`
+Nix stores downloaded tools in its shared store, so different projects can
+reuse identical packages. Removing tools from a project makes their old store
+paths eligible for garbage collection when no other profile or environment
+references them; it does not delete shared packages that another project uses.
 
-`pyright` and `ruff` still come from the Nix dev shell. Add `.venv/` to the
-project's `.gitignore`.
+## Create a block branch
 
-## Update tools
-
-```bash
-cd ~/setups
-nix flake update
-```
-
-Then in any project run `direnv reload`. All projects pick up the new pinned
-nixpkgs (including the latest `nodejs_latest`) on their next reload.
-
-## Add a block
-
-Create `blocks/<name>.nix`:
+Create a branch named `setup/<name>` containing a `block.nix` file:
 
 ```nix
 { pkgs }:
@@ -130,25 +84,6 @@ Create `blocks/<name>.nix`:
 ]
 ```
 
-Then add `"<name>"` to `blockOrder` in `flake.nix`. Existing block files are
-loaded automatically.
-
-## Docker daemon on NixOS
-
-The `docker` block provides CLI, LSP, and lint/format tooling. To run containers,
-enable Docker on NixOS:
-
-```nix
-virtualisation.docker.enable = true;
-users.users.b14nk.extraGroups = [ "docker" ];
-```
-
-Rebuild and log out/in for the group change.
-
-## Notes
-
-- Project dependencies can still use `npm`, `pnpm`, `uv`, `cargo`, etc.
-  Language servers, linters, and formatters come from the Nix dev shell.
-- Run `direnv allow` once per project after creating/editing `.envrc`.
-- To delete a project, delete its directory and optionally run
-  `nix-collect-garbage -d`.
+Push that branch. The project command accepts lowercase block names containing
+letters and digits, so a new block can be used with `setup add <name>` without
+editing the manager script.
