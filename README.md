@@ -1,34 +1,112 @@
 # Setups
 
-Per-project Nix dev shells + [direnv](https://direnv.net/) for Neovim language
-tooling. Neovim keeps only editor/config tools globally; each branch in this
-repository holds a dev shell for one project type.
+Composable Nix dev shells + [direnv](https://direnv.net/) for project-local
+Neovim language tooling.
+
+Each branch is a **block**. Clone one branch as your project root, then
+optionally clone other blocks into `.setups/<block>`; the project flake merges
+them automatically. If `.setups/` does not exist, only the root block is used.
 
 ## Branches
 
-| Branch | Project type | Tools provided by the dev shell |
+| Branch | Project type | Tools provided by the block |
 | --- | --- | --- |
-| `typescript` | TypeScript / JavaScript | `nodejs_22`, `typescript`, `typescript-language-server`, `vscode-langservers-extracted`, `tailwindcss-language-server`, `prettier`, `eslint` |
-| `angular` | Angular | `nodejs_22`, `typescript`, `angular-language-server`, `vscode-langservers-extracted`, `tailwindcss-language-server`, `prettier`, `eslint` |
-| `python` | Python | `python3`, `pyright`, `ruff` |
+| `typescript` | TypeScript / JavaScript | `nodejs_latest`, `typescript`, `tsx`, `typescript-language-server`, `vscode-langservers-extracted`, `tailwindcss-language-server`, `prettier`, `eslint` |
+| `angular` | Angular | `nodejs_latest`, `typescript`, `angular-language-server`, `vscode-langservers-extracted`, `tailwindcss-language-server`, `prettier`, `eslint` |
+| `python` | Python | `python3.withPackages` (with `requests`), `pyright`, `ruff` |
 | `rust` | Rust | `rustc`, `cargo`, `clippy`, `rustfmt`, `rust-analyzer` |
-| `devops` | Shell / Docker / YAML / Markdown / TOML | `bash-language-server`, `shellcheck`, `shfmt`, `hadolint`, `dockerfile-language-server`, `yamllint`, `yaml-language-server`, `marksman`, `taplo` |
+| `docker` | Docker add-on block | `dockerfile-language-server`, `hadolint`, `docker-client`, `docker-compose`, `yaml-language-server`, `yamllint` |
+| `devops` | Shell / Docker / YAML / Markdown / TOML | `bash-language-server`, `shellcheck`, `shfmt`, `hadolint`, `dockerfile-language-server`, `yaml-language-server`, `yamllint`, `marksman`, `taplo` |
+
+`bash-language-server`, `shellcheck`, and `shfmt` are also installed globally in
+Nixvim, so shell editing works even without cloning the `devops` branch.
 
 ## Start a new project
 
-Clone the branch for the project type into a new directory:
-
 ```bash
-git clone -b python git@github.com:<your-github-username>/setups.git my-project
+git clone -b typescript https://github.com/<your-github-username>/setups.git my-project
 cd my-project
 direnv allow   # once per clone
 nvim
 ```
 
-After `direnv allow`, direnv activates the dev shell automatically whenever you
-enter the directory. Tools are then on `PATH` only for that directory.
-Launch Neovim from a terminal inside the project (or use `direnv exec . nvim`)
-so it inherits the dev shell environment.
+## Combine setup blocks
+
+Add Docker to any project:
+
+```bash
+# TypeScript / JavaScript + Docker
+git clone -b typescript https://github.com/<username>/setups.git my-web-app
+cd my-web-app
+git clone -b docker https://github.com/<username>/setups.git .setups/docker
+
+# Python + Docker
+git clone -b python https://github.com/<username>/setups.git my-py-app
+cd my-py-app
+git clone -b docker https://github.com/<username>/setups.git .setups/docker
+
+# Rust + Docker
+git clone -b rust https://github.com/<username>/setups.git my-rust-app
+cd my-rust-app
+git clone -b docker https://github.com/<username>/setups.git .setups/docker
+```
+
+You can also combine language blocks with each other:
+
+```bash
+git clone -b python https://github.com/<username>/setups.git .setups/python
+```
+
+After adding or removing a block:
+
+```bash
+direnv reload
+```
+
+The flake loads `./block.nix` plus every `./.setups/*/block.nix`. `.setups/`
+is git-ignored, and `.envrc` uses `use flake "path:."` so untracked blocks are
+still visible to Nix.
+
+## Latest Node / updating tools
+
+The TypeScript and Angular blocks use `nodejs_latest`, not a pinned major
+version like `nodejs_22`. It resolves to the newest Node in the nixpkgs
+revision that `flake.lock` points to.
+
+Each branch commits a `flake.lock`. After cloning a new project, refresh to the
+latest nixpkgs/tool versions (including Node) with:
+
+```bash
+nix flake update
+direnv allow   # or: direnv reload
+```
+
+## Python libraries
+
+No virtualenv is created. Add libraries to `python/block.nix` inside
+`python3.withPackages`:
+
+```nix
+(pkgs.python3.withPackages (ps: with ps; [
+  requests
+  # add other libraries here, e.g. pillow, numpy
+]))
+```
+
+The dev shell's `python` / `python3` has those libraries, and Pyright uses that
+same interpreter from `PATH`.
+
+## Docker daemon on NixOS
+
+The `docker` block provides Docker CLI, LSP, and lint/format tooling. To
+actually run containers, enable Docker on NixOS:
+
+```nix
+virtualisation.docker.enable = true;
+users.users.b14nk.extraGroups = [ "docker" ];
+```
+
+Rebuild and log out/in for the group change.
 
 ## Push this repository to GitHub
 
@@ -43,11 +121,9 @@ git push origin --all
 
 ## Notes
 
-- Actual project dependencies can still use the language's package manager
-  (`package.json`, `pyproject.toml`, `Cargo.toml`, etc.). Language servers,
-  linters, and formatters come from the Nix dev shell, not `node_modules/.bin`
-  or `.venv/bin`.
+- Actual project dependencies can still use the language's package manager.
+  Language servers, linters, and formatters come from the Nix dev shell, not
+  `node_modules/.bin` or `.venv/bin`.
 - Run `direnv allow` once after each clone or after editing `.envrc`.
-- When a project is finished, delete its directory (or remove the dev-shell
-  reference) and run `nix-collect-garbage -d` to reclaim the store paths that
-  are no longer referenced.
+- When a project is finished, delete its directory and run
+  `nix-collect-garbage -d` to reclaim unreferenced store paths.
